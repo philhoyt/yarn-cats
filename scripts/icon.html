@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<!-- Draws the app icon. icon(n, 'ball' | 'peek', bleed) returns a PNG data URL. bleed leaves room for Android's round crop. -->
+<meta charset="utf-8"><title>Icon source</title><body style="background:#888"><script>
+const INK = '#2b1d1a', hex = (c, i) => parseInt(c.substr(i, 2), 16);
+const mix = (a, b, q) => '#' + [1, 3, 5].map(i => Math.round(hex(a, i) * (1 - q) + hex(b, i) * q).toString(16).padStart(2, '0')).join('');
+function ell(x, a, b, rx, ry, r) { x.beginPath(); x.ellipse(a, b, rx, ry || rx, r || 0, 0, 7); }
+function yarn(x, cx, cy, R, c, d, winds) {
+  x.save(); x.translate(cx, cy);
+  ell(x, 0, 0, R); x.lineWidth = 22; x.strokeStyle = INK; x.stroke(); x.fillStyle = c; x.fill(); x.save(); ell(x, 0, 0, R); x.clip();
+  const pts = q => Array.from({ length: 49 }, (_, i) => { const u = Math.PI * i / 48; return [-Math.cos(u) * (R + 4), -Math.sin(u) * q * (R + 4)]; });
+  const run = p => p.forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b));
+  for (const [turn, from, to, n] of winds) {
+    x.save(); x.rotate(turn); x.beginPath(); run([...pts(from), ...pts(to).reverse()]); x.closePath();
+    x.strokeStyle = mix(d, INK, .3); x.lineWidth = 11; x.stroke(); x.fillStyle = c; x.fill(); x.clip();
+    const s = (to - from) / n, w = Math.max(5, R * s * .2);
+    for (let i = 0; i <= n; i++) {
+      x.beginPath(); run(pts(from + i * s)); x.strokeStyle = mix(c, d, .7); x.lineWidth = w; x.stroke();
+      x.beginPath(); run(pts(from + (i + .5) * s)); x.strokeStyle = mix(c, '#ffffff', .32); x.lineWidth = w * .8; x.stroke();
+    }
+    x.restore();
+  }
+  const g = x.createRadialGradient(-R * .35, -R * .45, R * .1, 0, 0, R * 1.05);
+  g.addColorStop(0, 'rgba(255,255,255,.3)'); g.addColorStop(.45, 'rgba(255,255,255,0)'); g.addColorStop(.7, 'rgba(60,10,10,0)'); g.addColorStop(1, 'rgba(60,10,10,.35)');
+  x.fillStyle = g; x.fillRect(-R, -R, 2 * R, 2 * R); x.restore(); x.restore();
+}
+function ear(x, m, c, d) { // m is -1 left, 1 right; drawn around the head's own center, head radius 150
+  x.save(); x.scale(m, 1);
+  x.beginPath(); x.moveTo(26, -118); x.quadraticCurveTo(84, -196, 116, -206); x.quadraticCurveTo(136, -210, 141, -188); x.quadraticCurveTo(152, -130, 144, -44); x.closePath();
+  x.lineWidth = 22; x.strokeStyle = INK; x.stroke(); x.fillStyle = c; x.fill();
+  x.beginPath(); x.moveTo(66, -128); x.quadraticCurveTo(96, -166, 115, -174); x.quadraticCurveTo(124, -130, 122, -84); x.closePath(); x.fillStyle = '#ff9f9c'; x.fill(); x.restore();
+}
+function face(x, y, look) {
+  x.save(); x.translate(0, y);
+  for (const m of [-1, 1]) {
+    ell(x, m * 60, 0, 37, 43); x.fillStyle = '#fff'; x.fill(); x.lineWidth = 11; x.strokeStyle = INK; x.stroke();
+    ell(x, m * 60 + look[0], look[1], 25, 32); x.fillStyle = '#1b1210'; x.fill();
+    ell(x, m * 60 + look[0] + 9, look[1] - 13, 10, 11); x.fillStyle = '#fff'; x.fill(); ell(x, m * 60 + look[0] - 9, look[1] + 14, 5); x.fill();
+    ell(x, m * 106, 48, 19, 12); x.fillStyle = 'rgba(255,105,120,.6)'; x.fill();
+  }
+  x.fillStyle = '#fff6e6'; x.strokeStyle = INK; x.lineWidth = 9; ell(x, -23, 58, 33, 27); x.stroke(); ell(x, 23, 58, 33, 27); x.stroke(); ell(x, -23, 58, 33, 27); x.fill(); ell(x, 23, 58, 33, 27); x.fill();
+  x.beginPath(); x.moveTo(-17, 34); x.quadraticCurveTo(0, 28, 17, 34); x.quadraticCurveTo(12, 50, 0, 54); x.quadraticCurveTo(-12, 50, -17, 34); x.fillStyle = '#e8505f'; x.fill(); x.lineWidth = 6; x.stroke();
+  x.lineCap = 'round'; x.lineWidth = 7; x.beginPath(); x.moveTo(-22, 68); x.quadraticCurveTo(-6, 76, 0, 58); x.quadraticCurveTo(6, 76, 22, 68); x.stroke(); x.restore();
+}
+function icon(n, kind, bleed) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = n; const x = cv.getContext('2d'); x.scale(n / 512, n / 512); x.lineJoin = x.lineCap = 'round';
+  const [hi, lo, ray] = kind === 'ball' ? ['#2fa3a3', '#14595f', '#ffffff'] : ['#ffd15c', '#f39a2d', '#ffffff'];
+  const bg = x.createRadialGradient(256, 210, 40, 256, 256, 370); bg.addColorStop(0, hi); bg.addColorStop(1, lo); x.fillStyle = bg; x.fillRect(0, 0, 512, 512);
+  x.save(); x.translate(256, 270); x.globalAlpha = .09; x.fillStyle = ray; for (let i = 0; i < 12; i++) { x.rotate(Math.PI / 6); x.beginPath(); x.moveTo(0, 0); x.lineTo(-62, -420); x.lineTo(62, -420); x.fill(); } x.restore();
+  x.translate(256, 256); const z = kind === 'ball' ? (bleed ? .94 : 1.1) : (bleed ? .9 : 1); x.scale(z, z);
+  if (kind === 'ball') {
+    x.translate(-16, 34);
+    // The loose strand is the tail.
+    const tail = () => { x.beginPath(); x.moveTo(96, 128); x.bezierCurveTo(196, 196, 250, 120, 206, 62); x.bezierCurveTo(184, 32, 160, 60, 182, 80); };
+    tail(); x.strokeStyle = INK; x.lineWidth = 44; x.stroke(); tail(); x.strokeStyle = '#f58a25'; x.lineWidth = 24; x.stroke(); tail(); x.strokeStyle = '#ffb870'; x.lineWidth = 7; x.stroke();
+    ear(x, -1, '#f58a25'); ear(x, 1, '#f58a25');
+    yarn(x, 0, 0, 166, '#f58a25', '#b9540c', [[.35, -1.05, 1.05, 11], [-.62, .3, .97, 4], [.62, .3, .97, 4], [3.14, .56, 1.0, 3]]);
+    face(x, 10, [0, 0]);
+  } else {
+    x.save(); x.translate(0, -34);
+    ear(x, -1, '#f58a25'); ear(x, 1, '#f58a25');
+    ell(x, 0, 0, 168, 146); x.lineWidth = 22; x.strokeStyle = INK; x.stroke(); x.fillStyle = '#f58a25'; x.fill(); x.save(); x.clip();
+    x.strokeStyle = '#b9540c'; x.lineWidth = 20; for (const a of [-44, 0, 44]) { x.beginPath(); x.moveTo(a, -160); x.lineTo(a * .8, a ? -92 : -78); x.stroke(); }
+    for (const m of [-1, 1]) for (const b of [-4, 34]) { x.beginPath(); x.moveTo(m * 178, b); x.lineTo(m * 136, b + 6); x.stroke(); } x.restore();
+    face(x, -12, [0, 9]); x.restore();
+    yarn(x, 0, 182, 132, '#e5405a', '#96172f', [[.5, -1.05, 1.05, 9], [-.75, -.1, .72, 4], [1.75, .02, .62, 3]]);
+    for (const m of [-1, 1]) { ell(x, m * 96, 98, 41, 33, m * .35); x.lineWidth = 20; x.strokeStyle = INK; x.stroke(); x.fillStyle = '#fff6e6'; x.fill(); x.lineWidth = 8; for (const q of [-13, 13]) { x.beginPath(); x.moveTo(m * 96 + q, 108); x.lineTo(m * 96 + q, 124); x.stroke(); } }
+  }
+  return cv.toDataURL();
+}
+</script>

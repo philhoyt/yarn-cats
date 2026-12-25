@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Yarn Cats</title>
+<meta name="claude:search" content="Yarn Cats is a yarn matching puzzle game. Tap a cat with a clear path to send it to a cushion, where it bats down matching yarn balls. Three balls and it wanders off happy. Keep the seven cushions from filling up. Endless generated levels in four difficulties, a daily puzzle, unlimited undo and hints. A casual color sorting puzzle for phones, with meowing cats and no ads or timers.">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#18646b">
+<style>
+@font-face{font-family:Grandstander;font-weight:600;src:url(font-600.woff2)}
+@font-face{font-family:Grandstander;font-weight:800;src:url(font-800.woff2)}
+:root{color-scheme:light;--wall:#18646b;--rug:#f0c987;--ink:#2b1d1a;--cream:#fff4dc;--red:#d8412f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--wall);color:var(--cream);font:600 16px/1.35 Grandstander,"Trebuchet MS",sans-serif;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;border:0;background:none;min-height:44px;cursor:pointer;padding:0 12px;border-radius:14px}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+[hidden]{display:none!important}
+#app{height:100%;max-width:560px;margin:auto;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 4px 16px}
+h1{font-size:20px;line-height:1.1;margin:0;font-weight:800}
+h1 small{display:block;font-size:14px;font-weight:600;opacity:.85}
+#stage{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px 12px 12px;background:#7d3f22}
+nav button,.pri,.sec{background:var(--cream);color:var(--ink);box-shadow:0 4px 0 #c99a5b;padding:0 6px}
+nav button:active,.pri:active,.sec:active{transform:translateY(3px);box-shadow:0 1px 0 #c99a5b}
+.pri{background:var(--red);color:#fff;box-shadow:0 4px 0 #8d2417}
+#say{position:absolute;left:12px;right:12px;top:8px;margin:auto;max-width:380px;background:var(--ink);color:var(--cream);padding:10px 14px;border-radius:14px;text-align:center;pointer-events:none}
+.veil{position:fixed;inset:0;background:#0b2f33cc;display:grid;place-items:center;padding:16px;z-index:5;overflow:auto}
+.card{width:min(100%,360px);background:var(--rug);color:var(--ink);border-radius:26px;padding:22px 20px;display:grid;gap:12px;text-align:center}
+.card h2{margin:0;font-size:32px;line-height:1.05;font-weight:800}
+.card p{margin:0}
+.card button{width:100%}
+.by{font-size:13px}.by a{color:inherit}
+#modes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#modes button{padding:8px 4px;line-height:1.15}
+#modes small{display:block;font-size:13px}
+#modes [aria-pressed=true]{background:var(--ink);color:var(--cream);box-shadow:0 4px 0 #000}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.row button{padding:4px;line-height:1.15}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header><h1><span id="name">Yarn Cats</span><small id="sub">Herding cats</small></h1><button id="menuBtn">Menu</button></header>
+  <div id="stage"><canvas id="cv" role="img" aria-label="Cats on a rug, seven cushions, and four columns of yarn"></canvas><div id="say" role="status" hidden></div></div>
+  <nav><button id="undo">Undo</button><button id="hint">Hint</button><button id="extra">Cushion</button><button id="again">Restart</button></nav>
+</div>
+<div class="veil" id="veil" hidden><div class="card" id="card" role="dialog" aria-modal="true"></div></div>
+<script src="engine.js"></script>
+<script>
+{
+const E = Engine, $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
+// Motion follows the phone's own setting until the player picks one in the menu.
+const still = matchMedia('(prefers-reduced-motion:reduce)'); let calm = still.matches;
+// Ten coats. Each has a shape too, for the optional markings.
+const COATS = [
+  ['#f58a25','#b9540c'],['#34384a','#14161f'],['#f27fb6','#b7407c'],['#8b5ce6','#5530a6'],['#48b04e','#23742c'],
+  ['#3a93ea','#175ca6'],['#ffd93b','#c49208'],['#a8693f','#643618'],['#e23b34','#971a17'],['#fbf7ee','#b9ad98']];
+const SHAPES = 'ABCDEFGHJK';
+const OUT = '#2b1d1a';
+
+/* ---------- saved progress ---------- */
+const KEY = 'seven-cushions-1'; // The game's first name. Changing it would erase everyone's progress.
+let save = { mode: 'hard', at: { cozy: 1, tricky: 1, hard: 1, very: 1 }, sound: true, meow: true, snow: true, motion: null, marks: false, seen: false, daily: '', cur: null };
+try { save = Object.assign(save, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) {} };
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+const setCalm = () => { calm = save.motion === null ? still.matches : !save.motion; };
+setCalm(); still.addEventListener('change', setCalm);
+
+/* ---------- Christmas: snow and Santa hats, December 20 to 26 on the player's own clock ---------- */
+const inSeason = () => { const d = new Date(); return d.getMonth() === 11 && d.getDate() >= 20 && d.getDate() <= 26; };
+const festive = () => save.snow && inSeason();
+const FLAKES = Array.from({ length: 46 }, (_, i) => ({ x: (i * .618) % 1, y: (i * .377) % 1, r: 1.3 + (i % 4) * .7, v: 16 + (i % 5) * 7, w: i * 1.7 }));
+function snow(l, t) {
+  const h = l.gy - 14; g.fillStyle = '#fff'; g.save(); g.beginPath(); g.rect(0, 0, l.W, h); g.clip();
+  for (const f of FLAKES) { g.globalAlpha = .35 + f.r * .12; g.beginPath(); g.arc(f.x * l.W + (calm ? 0 : Math.sin(t / 1400 + f.w) * 9), (f.y * h + (calm ? 0 : t / 1000 * f.v)) % (h + 8) - 4, f.r, 0, 7); g.fill(); }
+  g.restore();
+}
+function hat(x) {
+  x.save(); x.translate(3, -37); x.rotate(.14); x.lineWidth = 4; x.strokeStyle = OUT; x.lineJoin = 'round';
+  x.fillStyle = '#d8232f'; x.beginPath(); x.moveTo(-17, 0); x.quadraticCurveTo(-10, -25, 9, -22); x.quadraticCurveTo(25, -19, 25, -5); x.quadraticCurveTo(18, -11, 14, -9); x.lineTo(17, 0); x.closePath(); x.stroke(); x.fill();
+  x.fillStyle = '#fff'; x.beginPath(); x.roundRect(-21, -4, 42, 10, 5); x.stroke(); x.fill(); ell(x, 26, -3, 5.5, 5.5); x.stroke(); x.fill(); x.restore();
+}
+
+/* ---------- worker, with a same-thread fallback ---------- */
+let worker = null, jobs = {}, jid = 0;
+try {
+  worker = new Worker('engine.js');
+  worker.onmessage = e => { const j = jobs[e.data.id]; delete jobs[e.data.id]; if (j) j.ok(e.data.out); };
+  worker.onerror = () => { worker = null; const old = jobs; jobs = {}; for (const k in old) old[k].ok(local(old[k].q)); };
+} catch (e) { worker = null; }
+const local = q => q.L ? E.solve(q.L, q.s, 120) : E.make(q.mode, q.seed);
+const ask = q => new Promise(ok => {
+  if (!worker) return setTimeout(() => ok(local(q)), 30);
+  const id = ++jid; jobs[id] = { ok, q }; worker.postMessage({ id, ...q });
+});
+const cache = {};
+const level = (mode, seed) => cache[mode + seed] || (cache[mode + seed] = ask({ mode, seed }));
+
+/* ---------- sound ---------- */
+let ac = null;
+function tone(f, t, len, type, vol) {
+  if (!save.sound) return;
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    const o = ac.createOscillator(), a = ac.createGain(), s = ac.currentTime + t / 1000;
+    o.type = type || 'triangle'; o.frequency.setValueAtTime(f, s); o.frequency.exponentialRampToValueAtTime(f * 1.02, s + len);
+    a.gain.setValueAtTime(vol || .12, s); a.gain.exponentialRampToValueAtTime(.001, s + len);
+    o.connect(a).connect(ac.destination); o.start(s); o.stop(s + len);
+  } catch (e) {}
+}
+// Real cat recordings, one per coat. Credits are in the menu.
+const CLIPS = {};
+for (const n of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  fetch('meow/' + n + '.mp3').then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(b => new OfflineAudioContext(1, 1, 44100).decodeAudioData(b)).then(b => { CLIPS[n] = b; }).catch(() => {});
+function meow(k, t) {
+  if (!save.sound || !save.meow) return;
+  const clip = CLIPS[k]; if (!clip) return;
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume();
+    const o = ac.createBufferSource(), a = ac.createGain(), s = ac.currentTime + (t || 0) / 1000;
+    o.buffer = clip; o.playbackRate.value = .97 + Math.random() * .06; a.gain.value = .25;
+    o.connect(a).connect(ac.destination); o.start(s);
+  } catch (e) {}
+}
+const SCALE = [392, 440, 523, 587, 659, 784, 880, 1047, 1175, 1319];
+
+/* ---------- drawing the cats and yarn ---------- */
+const sprites = new Map(); let dpr = 1;
+function sprite(key, size, draw) {
+  const k = key + '|' + Math.round(size);
+  if (!sprites.has(k)) {
+    const c = document.createElement('canvas'); c.width = c.height = Math.ceil(size * 1.3 * dpr);
+    const x = c.getContext('2d'); x.scale(c.width / 130, c.width / 130); x.translate(65, 65);
+    x.lineJoin = x.lineCap = 'round'; draw(x); sprites.set(k, c);
+  }
+  return sprites.get(k);
+}
+const ell = (x, a, b, rx, ry, rot) => { x.beginPath(); x.ellipse(a, b, rx, ry, rot || 0, 0, 7); };
+function head(x, c, d, y, s, eyes) {
+  x.save(); x.translate(0, y); x.scale(s, s);
+  x.lineWidth = 5; x.strokeStyle = OUT; x.fillStyle = c;
+  for (const m of [-1, 1]) {
+    x.beginPath(); x.moveTo(m * 30, -8); x.quadraticCurveTo(m * 33, -34, m * 27, -40); x.quadraticCurveTo(m * 14, -34, m * 6, -24); x.closePath(); x.stroke(); x.fill();
+    x.fillStyle = '#ffb3ad'; x.beginPath(); x.moveTo(m * 26, -18); x.lineTo(m * 25, -32); x.lineTo(m * 15, -24); x.fill(); x.fillStyle = c;
+  }
+  ell(x, 0, 0, 33, 27); x.stroke(); x.fill();
+  x.save(); ell(x, 0, 0, 33, 27); x.clip(); x.fillStyle = d; x.globalAlpha = .28; ell(x, 6, 24, 40, 14); x.fill(); x.globalAlpha = 1;
+  x.strokeStyle = d; x.lineWidth = 5; for (const a of [-9, 0, 9]) { x.beginPath(); x.moveTo(a, -30); x.lineTo(a * .8, -15); x.stroke(); } x.restore();
+  x.fillStyle = '#fff6e6'; ell(x, -6, 10, 8, 6.5); x.fill(); ell(x, 6, 10, 8, 6.5); x.fill();
+  if (eyes === 'open') for (const m of [-14, 14]) {
+    x.fillStyle = '#fff'; ell(x, m, -2, 8, 9); x.fill(); x.lineWidth = 2; x.strokeStyle = OUT; x.stroke();
+    x.fillStyle = '#17120f'; ell(x, m, -1, 5, 7); x.fill(); x.fillStyle = '#fff'; ell(x, m + 2, -4, 2, 2.4); x.fill();
+  } else {
+    x.lineWidth = 4; x.strokeStyle = c === COATS[1][0] ? '#e9e2d4' : OUT;
+    for (const m of [-14, 14]) { x.beginPath(); if (eyes === 'happy') x.arc(m, 2, 6.5, Math.PI, 0); else x.arc(m, -3, 6.5, 0, Math.PI); x.stroke(); }
+  }
+  x.fillStyle = '#e8606a'; x.beginPath(); x.moveTo(-4, 4); x.lineTo(4, 4); x.lineTo(0, 9); x.fill();
+  x.restore();
+}
+function mark(x, k, y) {
+  if (!save.marks) return;
+  x.fillStyle = '#fff'; ell(x, 0, y, 14, 14); x.fill(); x.lineWidth = 3; x.strokeStyle = OUT; x.stroke();
+  x.fillStyle = OUT; x.font = '800 21px Grandstander,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(SHAPES[k], 0, y + 2);
+}
+function cat(k, pose, hats) {
+  const [c, d] = COATS[k];
+  return x => {
+    x.lineWidth = 5; x.strokeStyle = OUT;
+    if (pose === 'loaf') {
+      x.fillStyle = c; ell(x, 0, 18, 42, 24); x.stroke(); x.fill();
+      x.save(); ell(x, 0, 18, 42, 24); x.clip(); x.fillStyle = d; x.globalAlpha = .35; ell(x, 6, 40, 46, 16); x.fill(); x.restore();
+      head(x, c, d, 4, .8, 'shut'); 
+    } else if (pose === 'nap') {
+      x.fillStyle = c; ell(x, 0, 14, 42, 30); x.stroke(); x.fill();
+      x.strokeStyle = OUT; x.lineWidth = 18; x.beginPath(); x.arc(0, 12, 32, .25, 2.3); x.stroke();
+      x.strokeStyle = d; x.lineWidth = 10; x.beginPath(); x.arc(0, 12, 32, .25, 2.3); x.stroke();
+      head(x, c, d, 8, .72, 'shut');
+    } else {
+      x.lineWidth = 17; x.beginPath(); x.moveTo(20, 38); x.bezierCurveTo(54, 40, 32, 4, 48, -8); x.stroke();
+      x.strokeStyle = c; x.lineWidth = 8; x.stroke(); x.strokeStyle = OUT; x.lineWidth = 5;
+      x.fillStyle = c; x.beginPath(); x.moveTo(-18, 4); x.bezierCurveTo(-40, 30, -34, 48, -20, 48); x.lineTo(20, 48); x.bezierCurveTo(34, 48, 40, 30, 18, 4); x.closePath(); x.stroke(); x.fill();
+      x.fillStyle = '#fff6e6'; x.globalAlpha = .85; ell(x, 0, 32, 12, 13); x.fill(); x.globalAlpha = 1;
+      for (const m of [-12, 12]) { x.fillStyle = c; ell(x, m, 45, 10, 7); x.lineWidth = 4; x.stroke(); x.fill(); }
+      head(x, c, d, -12, 1, pose === 'happy' ? 'happy' : 'open'); if (hats) hat(x);
+    }
+    mark(x, k, pose === 'up' || pose === 'happy' ? 34 : 34);
+  };
+}
+function box(x) {
+  x.lineWidth = 5; x.strokeStyle = OUT; x.fillStyle = '#c98d52'; x.beginPath(); x.rect(-38, -14, 76, 56); x.stroke(); x.fill();
+  x.fillStyle = '#a86d38'; x.fillRect(-38, 28, 76, 14);
+  x.fillStyle = '#e0ab70'; for (const m of [-1, 1]) { x.beginPath(); x.moveTo(m * 38, -14); x.lineTo(m * 48, -32); x.lineTo(m * 6, -30); x.lineTo(0, -14); x.closePath(); x.stroke(); x.fill(); }
+  x.fillStyle = '#21140f'; ell(x, 0, 10, 26, 13); x.fill();
+  for (const m of [-10, 10]) { x.fillStyle = '#ffe36b'; ell(x, m, 10, 6, 7); x.fill(); x.fillStyle = '#21140f'; ell(x, m, 10, 2, 6); x.fill(); }
+}
+// Blend two hex colors: 0 is all a, 1 is all b.
+const mix = (a, b, q) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.substr(i, 2), 16) * (1 - q) + parseInt(b.substr(i, 2), 16) * q).toString(16).padStart(2, '0')).join('');
+// Ways to wind a ball. Each bundle is [turn, from, to, strands]; the first one covers the whole sphere.
+const WINDS = [
+  [[.5, -1.05, 1.05, 8], [-.75, -.1, .72, 4], [1.75, .02, .62, 3]],
+  [[-.6, -1.05, 1.05, 8], [.7, -.45, .4, 4]],
+  [[1.4, -1.05, 1.05, 8], [.25, .1, .8, 4], [2.5, .05, .7, 3], [-1.1, .3, .85, 3]],
+  [[0, -1.05, 1.05, 8], [2.2, -.2, .5, 4], [.95, -.75, -.2, 3]],
+  [[2.4, -1.05, 1.05, 8], [-.25, -.7, .05, 4], [1.2, .2, .8, 3]],
+  [[.9, -1.05, 1.05, 8], [-2.3, -.05, .75, 4], [-.55, -.3, .25, 3]]];
+// Fixed by the ball's place in its column, and never the same as the ball next to it.
+const windOf = (c, i) => +'03152413025435142'[(c * 5 + i) % 17];
+// A wound ball: strands wrap the whole sphere, then two bundles cross over the top in other directions.
+function yarn(k, v) {
+  const [c, d] = COATS[k], R = 45, lite = mix(c, '#ffffff', k === 1 ? .24 : .32), deep = mix(c, d, .62);
+  // Bundles are cut between two curves on the sphere, so they bulge like real wraps.
+  const wrap = (x, turn, from, to, n) => {
+    x.save(); x.rotate(turn);
+    const edge = q => { const o = []; for (let i = 0; i <= 24; i++) { const u = Math.PI * i / 24; o.push([-Math.cos(u) * (R + 2), -Math.sin(u) * q * (R + 2)]); } return o; };
+    const line = q => { x.beginPath(); edge(q).forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); };
+    x.beginPath(); [...edge(from), ...edge(to).reverse()].forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); x.closePath();
+    x.strokeStyle = mix(d, OUT, .35); x.lineWidth = 5; x.stroke(); x.fillStyle = c; x.fill(); x.clip();
+    const step = (to - from) / n;
+    for (let i = 0; i <= n; i++) {
+      x.strokeStyle = deep; x.lineWidth = 3; line(from + i * step); x.stroke();
+      x.strokeStyle = lite; x.lineWidth = 2.8; line(from + (i + .55) * step); x.stroke();
+    }
+    x.restore();
+  };
+  return x => {
+    x.lineWidth = 5; x.strokeStyle = OUT; ell(x, 0, 0, R, R); x.stroke(); x.fillStyle = c; x.fill();
+    x.save(); ell(x, 0, 0, R, R); x.clip();
+    for (const w of WINDS[v || 0]) wrap(x, ...w);
+    const s = x.createRadialGradient(-14, -18, 8, 0, 0, R + 4);
+    s.addColorStop(0, 'rgba(255,255,255,.3)'); s.addColorStop(.38, 'rgba(255,255,255,0)'); s.addColorStop(.62, 'rgba(20,8,16,0)'); s.addColorStop(1, 'rgba(20,8,16,.3)');
+    x.fillStyle = s; x.fillRect(-60, -60, 120, 120); x.restore();
+    mark(x, k, 0);
+  };
+}
+
+/* ---------- game state ---------- */
+let L = null, S = null, past = [], moves = [], bonus = -1, daily = false, views = [], colV = [], flights = [], bits = [], lay = null, tip = -1, tipUntil = 0, ended = 0, busyHint = false;
+const now = () => performance.now();
+const label = () => daily ? 'Daily puzzle' : 'Level ' + save.at[save.mode];
+
+async function load(isDaily, resume) {
+  daily = isDaily; const mode = daily ? 'hard' : save.mode, seed = daily ? 'day' + today() : save.at[mode];
+  $('veil').hidden = true; L = null; $('name').textContent = label(); $('sub').textContent = 'Herding cats';
+  say('Herding cats into place', 0); draw();
+  const got = await level(mode, seed);
+  if (daily !== isDaily || (!daily && (mode !== save.mode || seed !== save.at[mode]))) return;
+  L = got; begin();
+  if (resume && resume.mode === mode && resume.seed === seed) {
+    for (const id of resume.moves) {
+      if (moves.length === resume.bonus) addCushion(true);
+      const i = S.g.indexOf(id); if (i < 0 || E.status(L, S) !== 'play') break;
+      past.push(E.clone(S)); moves.push(id); E.play(L, S, i);
+    }
+    if (moves.length === resume.bonus && bonus < 0) addCushion(true);
+    snap(true); store();
+  }
+  $('sub').textContent = daily ? today() : E.MODES[mode].label;
+  if (!save.seen) say('Tap a wide awake cat. It needs three yarn balls of its color.', 0); else hush();
+  settle();
+  if (!daily) setTimeout(() => level(mode, seed + 1), 800);
+}
+function begin() {
+  S = E.start(L); past = []; moves = []; bonus = -1; ended = 0; tip = -1;
+  views = L.cats.map(() => ({ x: 0, y: 0, s: 1, slot: -1, n: 0, goAt: 0, gone: false, fresh: true, hop: 0 }));
+  snap(true); store();
+}
+function store() { save.cur = { mode: L.mode, seed: L.seed, daily, moves, bonus }; keep(); buttons(); }
+function buttons() { $('undo').disabled = !past.length; $('again').disabled = !past.length; $('extra').disabled = bonus >= 0; }
+// Line the pictures up with the real state, dropping any animation in flight.
+function snap(hard) {
+  flights = []; colV = S.p.map(p => ({ shown: p, y: p, ready: 0 }));
+  views.forEach((v, id) => {
+    const slot = S.t.findIndex(x => x && x.id === id), cell = S.g.indexOf(id);
+    v.slot = slot; v.n = slot >= 0 ? S.t[slot].n : 0; v.goAt = 0; v.gone = slot < 0 && cell < 0; if (hard) v.fresh = true;
+  });
+}
+function tap(cell) {
+  if (!L || ended) return;
+  const id = S.g[cell]; if (id < 0) return;
+  if (E.asleep(L, S, id)) { nudge(id); return say('That one is napping. It wakes in ' + (L.cats[id].wake - S.m) + (L.cats[id].wake - S.m === 1 ? ' move.' : ' moves.'), 1800); }
+  if (!E.open(L, S).includes(cell)) { nudge(id); return say('No clear path to the top edge yet.', 1500); }
+  if (!save.seen) { save.seen = true; }
+  hush(); tip = -1;
+  past.push(E.clone(S)); moves.push(id);
+  const ev = []; E.play(L, S, cell, ev);
+  const t = now(), D = calm ? 0 : 1, at = past[past.length - 1].p.slice(); let last = t, pulls = 0;
+  for (const e of ev) {
+    const v = views[e.id];
+    if (e.k === 'sit') { v.slot = e.slot; v.n = 0; v.sitAt = t + 230 * D; tone(300, 0, .12, 'sine', .15); }
+    if (e.k === 'pull') {
+      const col = colV[e.col], s = Math.max(col.ready, v.sitAt || t);
+      col.ready = s + 150 * D; const f = { col: e.col, i: at[e.col]++, id: e.id, s, e: s + 300 * D, k: L.cats[e.id].c };
+      flights.push(f); v.last = f.e; last = Math.max(last, f.e);
+      tone(SCALE[Math.min(pulls++, 9)], f.e - t, .22);
+    }
+    if (e.k === 'go') { v.goAt = v.last + 160 * D; last = Math.max(last, v.goAt); tone(1047, v.goAt - t, .16, 'sine', .1); tone(1568, v.goAt - t + 90, .3, 'sine', .1); }
+  }
+  // Meow only for a big clear: three or more cats sent off happy by one move. Wins get their own chorus.
+  const off = ev.filter(e => e.k === 'go');
+  if (off.length > 2 && S.left) { const e = off[off.length - 1]; meow(L.cats[e.id].c, views[e.id].goAt - t); }
+  const st = E.status(L, S); if (st !== 'play') ended = last + 350 * D;
+  if (st === 'win' && daily) save.daily = today();
+  store();
+}
+function settle() { const st = E.status(L, S); ended = st === 'play' ? 0 : now() + 200; }
+const nudge = id => { views[id].hop = now(); tone(160, 0, .1, 'sine', .15); };
+function undo() {
+  if (!past.length) return;
+  $('veil').hidden = true; ended = 0; tip = -1; hush();
+  S = past.pop(); moves.pop();
+  if (bonus > moves.length) bonus = moves.length;
+  if (bonus >= 0 && S.t.length < 8) S.t.push(null);
+  snap(); store();
+}
+function addCushion(quiet) {
+  if (bonus >= 0) return;
+  bonus = moves.length; S.t.push(null); past.forEach(p => p.t.push(null)); ended = 0; $('veil').hidden = true;
+  if (!quiet) { say('One extra cushion for this level.', 1600); store(); }
+}
+async function hint() {
+  if (!L || ended || busyHint) return;
+  busyHint = true;
+  const at = moves.length, lv = L; let path = null;
+  if (moves.every((id, i) => id === L.answer[i])) path = L.answer.slice(at);
+  else { say('Thinking', 0); path = await ask({ L: { ...L }, s: S }); }
+  busyHint = false;
+  if (lv !== L || at !== moves.length) return;
+  if (path && path.length) { tip = path[0]; hush(); }
+  else say('I can’t find a win from here. Try undoing a few moves.', 3200);
+}
+let sayT = 0;
+function say(t, ms) { clearTimeout(sayT); $('say').textContent = t; $('say').hidden = false; if (ms) sayT = setTimeout(hush, ms); }
+const hush = () => { clearTimeout(sayT); $('say').hidden = true; };
+
+/* ---------- layout and painting ---------- */
+function measure() {
+  const r = cv.getBoundingClientRect(), W = r.width, H = r.height, nd = Math.min(window.devicePixelRatio || 1, 3);
+  if (!W || !H) return null;
+  if (cv.width !== Math.round(W * nd) || cv.height !== Math.round(H * nd)) { cv.width = Math.round(W * nd); cv.height = Math.round(H * nd); if (nd !== dpr) sprites.clear(); dpr = nd; views.forEach(v => v.fresh = true); }
+  const w = L ? L.w : 7, h = L ? L.h : 6, slots = S ? S.t.length : 7;
+  const seat = Math.min((W - 16) / slots, 62), tray = seat + 22;
+  const cell = Math.floor(Math.min((W - 28) / w, 62, (H - tray - Math.max(140, H * .27)) / h));
+  const gy = H - cell * h - 12, ty = gy - tray - 6;
+  const ball = Math.min((W - 90) / 4, Math.max(24, (ty - 26) / 5), 48);
+  return { W, H, cell, gx: (W - cell * w) / 2, gy, seat, tx: (W - seat * slots) / 2, ty, ball, by: ty - 14 - ball / 2, gap: Math.min(ball * 1.9, (W - 60) / 4) };
+}
+const cellXY = (l, i) => [l.gx + (i % L.w + .5) * l.cell, l.gy + (Math.floor(i / L.w) + .5) * l.cell];
+const slotXY = (l, s) => [l.tx + (s + .5) * l.seat, l.ty + l.seat * .42];
+const colX = (l, c) => l.W / 2 + (c - 1.5) * l.gap;
+const put = (im, x, y, size, a) => { if (a !== undefined) g.globalAlpha = a; const z = size * 1.3; g.drawImage(im, x - z / 2, y - z / 2, z, z); g.globalAlpha = 1; };
+function round(x, y, w, h, r, f) { g.fillStyle = f; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); }
+
+function draw() {
+  const l = lay = measure(); if (!l) return;
+  const t = now(); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // Room: papered wall, a wooden shelf for the cushions, floorboards, rug.
+  g.fillStyle = '#18646b'; g.fillRect(0, 0, l.W, l.H);
+  g.fillStyle = '#1e737a'; for (let x = 0; x < l.W; x += 44) g.fillRect(x, 0, 22, l.ty);
+  g.fillStyle = '#b8683a'; g.fillRect(0, l.gy - 10, l.W, l.H);
+  g.fillStyle = '#a85b30'; for (let y = l.gy + 24, k = 0; y < l.H; y += 34, k++) { g.fillRect(0, y, l.W, 2); g.fillRect((k * 137) % l.W, y, 2, 34); }
+  g.fillStyle = '#7d3f22'; g.fillRect(0, l.gy - 14, l.W, 8);
+  if (!L) return;
+  const pw = l.gap * 4 + 14; round(l.W / 2 - pw / 2, -20, pw, l.by + l.ball / 2 + 28, 18, '#0f4a50');
+  const xmas = festive(); if (xmas) snow(l, t);
+
+  // Yarn columns
+  const waiting = [0, 0, 0, 0]; flights.forEach(f => { if (t < f.s) waiting[f.col]++; });
+  for (let c = 0; c < 4; c++) {
+    const front = S.p[c] - waiting[c], v = colV[c]; v.y += calm ? front - v.y : (front - v.y) * .22; if (Math.abs(front - v.y) < .01) v.y = front;
+    const x = colX(l, c); g.strokeStyle = '#0a373b'; g.lineWidth = 3; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, l.by); g.stroke();
+    for (let i = Math.min(L.cols[c].length - 1, front + 12); i >= front; i--) {
+      const y = l.by - (i - v.y) * l.ball * .8; if (y < -l.ball) continue;
+      const k = L.cols[c][i]; put(sprite('y' + k + save.marks + windOf(c, i), l.ball, yarn(k, windOf(c, i))), x, y, l.ball * (i === front ? 1.08 : .96), i === front ? 1 : .94);
+    }
+  }
+  // Cushions
+  S.t.forEach((_, i) => {
+    const [x, y] = slotXY(l, i), w = l.seat * .88;
+    round(x - w / 2, y + l.seat * .18, w, l.seat * .34, l.seat * .15, i === 7 ? '#c49208' : '#8d2417');
+    round(x - w / 2, y + l.seat * .13, w, l.seat * .32, l.seat * .15, i === 7 ? '#ffd93b' : '#d8412f');
+  });
+  // Rug and floor cells
+  const m = 7; round(l.gx - m, l.gy - m, l.cell * L.w + m * 2, l.cell * L.h + m * 2, 16, '#fff4dc'); round(l.gx - 3, l.gy - 3, l.cell * L.w + 6, l.cell * L.h + 6, 13, '#f0c987');
+  L.grid.forEach((v, i) => {
+    const [x, y] = cellXY(l, i), z = l.cell;
+    if (v === E.WALL) { plant(x, y, z); return; }
+    round(x - z * .46, y - z * .46, z * .92, z * .92, z * .2, '#e4b56c');
+  });
+  for (const lp of L.loops) {
+    const [x, y] = cellXY(l, lp[0]), z = l.cell, cx = x + z / 2, cy = y + z / 2;
+    g.fillStyle = '#5fb7b0'; g.beginPath(); g.arc(cx, cy, z * .99, 0, 7); g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff4dc'; g.beginPath(); g.arc(cx, cy, z * .9, 0, 7); g.stroke();
+    g.fillStyle = '#fff4dc'; for (let q = 0; q < 4; q++) { g.save(); g.translate(cx, cy); g.rotate(q * Math.PI / 2); g.beginPath(); g.moveTo(z * .13, -z * .62); g.lineTo(-z * .1, -z * .77); g.lineTo(-z * .1, -z * .47); g.fill(); g.restore(); }
+  }
+  // Cats
+  const free = new Set(ended ? [] : E.open(L, S).map(i => S.g[i])), where = new Map(); S.g.forEach((id, i) => { if (id >= 0) where.set(id, i); });
+  const late = [];
+  L.cats.forEach((c, id) => {
+    const v = views[id], cell = where.get(id), landed = flights.filter(f => f.id === id && t < f.e).length;
+    if (v.gone) return;
+    let x, y, pose = 'loaf', size = l.cell * .9;
+    if (cell !== undefined) {
+      [x, y] = cellXY(l, cell); const up = free.has(id);
+      if (E.asleep(L, S, id)) pose = 'nap'; else if (up) pose = 'up'; else if (c.box) pose = 'box';
+      if (c.box && !up) pose = 'box';
+      if (pose === 'up') { size = l.cell * 1.02; y -= l.cell * .06; }
+    } else {
+      [x, y] = slotXY(l, v.slot); size = l.seat * .9; y -= l.seat * .08; pose = 'up';
+      const now3 = S.t[v.slot] && S.t[v.slot].id === id ? S.t[v.slot].n : 3; v.n = now3 - landed;
+      if (v.goAt) {
+        if (v.n >= 3) pose = 'happy';
+        const k = (t - v.goAt) / 420;
+        if (k > 0) { if (!v.cheered) { v.cheered = true; hearts(x, y); } x += (v.slot < 3.5 ? -1 : 1) * k * 60; y -= Math.sin(Math.min(1, k) * Math.PI) * 34; if (k >= 1) { v.gone = true; v.cheered = false; return; } v.fade = 1 - k; } else v.fade = 1;
+      }
+    }
+    if (v.fresh || calm) { v.x = x; v.y = y; v.s = size; v.fresh = false; }
+    else { const q = v.goAt && t > v.goAt ? .6 : .24; v.x += (x - v.x) * q; v.y += (y - v.y) * q; v.s += (size - v.s) * .24; }
+    const hop = v.hop && t - v.hop < 300 ? Math.sin((t - v.hop) / 24) * 3 : 0;
+    const paint = () => {
+      const X = v.x + hop, im = pose === 'box' ? sprite('box', l.cell, box) : sprite(pose + c.c + save.marks + xmas, Math.max(l.cell, l.seat), cat(c.c, pose, xmas));
+      if (tip === id) { g.fillStyle = '#fff'; g.strokeStyle = '#d8412f'; g.lineWidth = 5; g.beginPath(); g.arc(X, v.y, l.cell * (.52 + .05 * Math.sin(t / 130)), 0, 7); g.fill(); g.stroke(); }
+      put(im, X, v.y, v.s, v.goAt ? v.fade : pose === 'loaf' ? .92 : 1);
+      if (pose === 'nap') { const z = l.cell * .19; g.fillStyle = '#17120f'; g.beginPath(); g.arc(X + l.cell * .28, v.y - l.cell * .26, z, 0, 7); g.fill(); text(c.wake - S.m, X + l.cell * .28, v.y - l.cell * .24, z * 1.35, '#fff'); }
+      if (cell === undefined && !v.goAt) for (let q = 0; q < 3; q++) { g.fillStyle = q < v.n ? COATS[c.c][0] : '#0a373b'; g.strokeStyle = '#fff4dc'; g.lineWidth = 1.5; g.beginPath(); g.arc(X + (q - 1) * l.seat * .24, l.ty + l.seat + 5, l.seat * .085, 0, 7); g.fill(); g.stroke(); }
+    };
+    if (cell === undefined) late.push(paint); else paint();
+  });
+  late.forEach(p => p());
+  // Yarn in the air, trailing its strand
+  flights = flights.filter(f => t < f.e);
+  for (const f of flights) if (t >= f.s) {
+    const k = (t - f.s) / (f.e - f.s), e = k * k * (3 - 2 * k), v = views[f.id], x0 = colX(l, f.col), y0 = l.by, x = x0 + (v.x - x0) * e, y = y0 + (v.y - y0) * e;
+    g.strokeStyle = COATS[f.k][0]; g.lineWidth = 3; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(x0 + 18 * Math.sin(k * 6), (y0 + y) / 2, x, y); g.stroke();
+    g.save(); g.translate(x, y); g.rotate(k * 5); put(sprite('y' + f.k + save.marks + windOf(f.col, f.i), l.ball, yarn(f.k, windOf(f.col, f.i))), 0, 0, l.ball * (1 - .35 * e)); g.restore();
+  }
+  bits = bits.filter(b => t - b.t < 700);
+  for (const b of bits) { const k = (t - b.t) / 700; g.globalAlpha = 1 - k; heart(b.x + b.dx * k, b.y - 46 * k, 6); g.globalAlpha = 1; }
+}
+function text(s, x, y, z, c) { g.fillStyle = c; g.font = '800 ' + z + 'px Grandstander,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, x, y); }
+function heart(x, y, r) { g.fillStyle = '#ff7f8f'; g.beginPath(); g.moveTo(x, y + r); g.bezierCurveTo(x - 2 * r, y - r * .4, x - r, y - 1.6 * r, x, y - r * .5); g.bezierCurveTo(x + r, y - 1.6 * r, x + 2 * r, y - r * .4, x, y + r); g.fill(); }
+const hearts = (x, y) => { if (!calm) for (const dx of [-22, 0, 22]) bits.push({ x, y: y - 16, dx, t: now() }); };
+function plant(x, y, z) {
+  g.fillStyle = '#2f7d3b'; for (const a of [-.9, -.45, 0, .45, .9]) { g.save(); g.translate(x, y + z * .1); g.rotate(a); g.beginPath(); g.ellipse(0, -z * .26, z * .09, z * .27, 0, 0, 7); g.fill(); g.restore(); }
+  g.fillStyle = '#b5472c'; g.beginPath(); g.moveTo(x - z * .25, y + z * .05); g.lineTo(x + z * .25, y + z * .05); g.lineTo(x + z * .18, y + z * .42); g.lineTo(x - z * .18, y + z * .42); g.fill();
+  round(x - z * .29, y, z * .58, z * .13, 3, '#d1603f');
+}
+
+/* ---------- cards ---------- */
+function card(html, on) { $('card').innerHTML = html; for (const id in on) $(id).onclick = on[id]; $('veil').hidden = false; const b = $('card').querySelector('button'); if (b) b.focus({ preventScroll: true }); }
+function over() {
+  const st = E.status(L, S); ended = Infinity;
+  if (st === 'win') {
+    [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 110, .3)); [2, 5, 9].forEach((k, i) => meow(k, 420 + i * 330));
+    const next = () => { if (!daily) save.at[save.mode]++; keep(); load(false); };
+    return card(`<h2>All the cats are happy</h2><p>${label()}, ${moves.length} cats.</p><button class="pri" id="next">${daily ? 'Back to levels' : 'Next level'}</button><button class="sec" id="replay">Play it again</button>`, { next, replay: () => { $('veil').hidden = true; begin(); } });
+  }
+  card(`<h2>${st === 'full' ? 'No cushions left' : 'Everyone is stuck'}</h2><p>${S.left} cats still to go. Undo as far back as you like.</p><button class="pri" id="back">Undo last move</button>${bonus < 0 && st === 'full' ? '<button class="sec" id="more">Add a cushion</button>' : ''}<button class="sec" id="redo">Restart level</button>`,
+    { back: undo, more: () => addCushion(), redo: () => { $('veil').hidden = true; begin(); } });
+}
+function menu() {
+  card(`<h2>Yarn Cats</h2><div id="modes">${Object.keys(E.MODES).map(m => `<button class="sec" data-m="${m}" aria-pressed="${!daily && save.mode === m}">${E.MODES[m].label}<small>Level ${save.at[m]}</small></button>`).join('')}</div>
+  <button class="pri" id="day">Daily puzzle${save.daily === today() ? ', done' : ''}</button>
+  <div class="row"><button class="sec" id="snd">Sound ${save.sound ? 'on' : 'off'}</button><button class="sec" id="mew">Meows ${save.meow ? 'on' : 'off'}</button><button class="sec" id="mrk">Letters ${save.marks ? 'on' : 'off'}</button><button class="sec" id="mot">Animations ${calm ? 'off' : 'on'}</button>${inSeason() ? `<button class="sec" id="xms" style="grid-column:1/-1">Snow and Santa hats ${save.snow ? 'on' : 'off'}</button>` : ''}</div>
+  <p>Boxed cats show their color once they have a clear path. Napping cats wake after the number shown. Teal rugs turn one step every move.</p><p class="by">Meows from freesound.org, trimmed: telesik and dobroide (<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>), peridactyloptrix (CC0).</p><button class="sec" id="shut">Keep playing</button>`,
+  { day: () => load(true), snd: () => { save.sound = !save.sound; keep(); menu(); }, mew: () => { save.meow = !save.meow; keep(); menu(); if (save.meow) meow(0); }, mot: () => { save.motion = calm; setCalm(); keep(); menu(); }, mrk: () => { save.marks = !save.marks; keep(); menu(); }, shut: () => { $('veil').hidden = true; if (ended === Infinity) ended = 1; } });
+  if ($('xms')) $('xms').onclick = () => { save.snow = !save.snow; keep(); menu(); };
+  $('modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; save.mode = b.dataset.m; keep(); load(false); };
+}
+$('menuBtn').onclick = menu; $('undo').onclick = undo; $('hint').onclick = hint;
+$('extra').onclick = () => L && addCushion();
+$('again').onclick = () => { if (L) { hush(); begin(); } };
+cv.addEventListener('pointerdown', e => {
+  if (!L || !lay) return;
+  const r = cv.getBoundingClientRect(), x = Math.floor((e.clientX - r.left - lay.gx) / lay.cell), y = Math.floor((e.clientY - r.top - lay.gy) / lay.cell);
+  if (x >= 0 && y >= 0 && x < L.w && y < L.h) tap(y * L.w + x);
+});
+(function loop() { draw(); if (L && ended && ended !== Infinity && now() > ended && $('veil').hidden) over(); requestAnimationFrame(loop); })();
+document.fonts && document.fonts.ready.then(() => sprites.clear());
+window.__game = { WINDS, windOf, CLIPS, cat, yarn, get L() { return L; }, get S() { return S; }, get moves() { return moves; }, at: i => { const r = cv.getBoundingClientRect(), [x, y] = cellXY(lay, i); return [r.left + x, r.top + y]; } };
+load(!!(save.cur && save.cur.daily && save.cur.seed === 'day' + today()), save.cur);
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
