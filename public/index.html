@@ -254,7 +254,7 @@ async function load(isDaily, resume) {
   const got = await level(mode, seed);
   if (daily !== isDaily || (!daily && (mode !== save.mode || seed !== save.at[mode]))) return;
   L = got; begin();
-  if (resume && resume.mode === mode && resume.seed === seed) {
+  if (resume && resume.mode === mode && resume.seed === seed && (resume.v || 1) === (L.v || 1)) {
     for (const id of resume.moves) {
       if (moves.length === resume.bonus) addCushion(true);
       const i = S.g.indexOf(id); if (i < 0 || E.status(L, S) !== 'play') break;
@@ -264,7 +264,7 @@ async function load(isDaily, resume) {
     snap(true); store();
   }
   $('sub').textContent = daily ? today() : E.MODES[mode].label;
-  if (!save.seen) say('Tap a wide awake cat. It needs three yarn balls of its color.', 0); else hush();
+  if (!save.seen) say('Tap a wide awake cat. It needs three yarn balls of its color.', 0); else if (L.knots && L.knots.length && !save.knot) { save.knot = true; keep(); say('New: some yarn is tied together. A tied ball stays put until both ends reach the front.', 7000); } else hush();
   settle();
   if (!daily) setTimeout(() => level(mode, seed + 1), 800);
 }
@@ -273,7 +273,7 @@ function begin() {
   views = L.cats.map(() => ({ x: 0, y: 0, s: 1, slot: -1, n: 0, goAt: 0, gone: false, fresh: true, hop: 0 }));
   snap(true); store();
 }
-function store() { save.cur = { mode: L.mode, seed: L.seed, daily, moves, bonus }; keep(); buttons(); }
+function store() { save.cur = { mode: L.mode, seed: L.seed, v: L.v || 1, daily, moves, bonus }; keep(); buttons(); }
 function buttons() { $('undo').disabled = !past.length; $('again').disabled = !past.length; $('extra').disabled = bonus >= 0; }
 // Line the pictures up with the real state, dropping any animation in flight.
 function snap(hard) {
@@ -382,6 +382,14 @@ function draw() {
       const k = L.cols[c][i]; put(sprite('y' + k + save.marks + windOf(c, i), l.ball, yarn(k, windOf(c, i))), x, y, l.ball * (i === front ? 1.08 : .96), i === front ? 1 : .94);
     }
   }
+  // Knots: a rope between two tied balls, and how many balls are still in the way
+  for (const [a, i, b, j] of L.knots || []) {
+    const fa = S.p[a] - waiting[a], fb = S.p[b] - waiting[b]; if (fa > i || fb > j || (fa === i && fb === j)) continue;
+    const z = l.ball, xa = colX(l, a), ya = l.by - (i - colV[a].y) * z * .8, xb = colX(l, b), yb = l.by - (j - colV[b].y) * z * .8; if (ya < -z && yb < -z) continue;
+    const rope = (w, c, dash) => { g.lineWidth = w; g.strokeStyle = c; g.setLineDash(dash || []); g.lineCap = 'round'; g.beginPath(); g.moveTo(xa, ya); g.lineTo(xb, yb); g.stroke(); g.setLineDash([]); g.lineCap = 'butt'; };
+    rope(z * .2, '#17120f'); rope(z * .11, '#fff4dc'); rope(z * .11, '#d9a35c', [z * .1, z * .16]);
+    for (const [x, y] of [[xa, ya], [xb, yb]]) { const q = z * .27; g.fillStyle = '#fff4dc'; g.strokeStyle = '#17120f'; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, q, 0, 7); g.fill(); g.stroke(); text(i - fa + j - fb, x, y + q * .08, q * 1.45, '#17120f'); }
+  }
   // Cushions
   S.t.forEach((_, i) => {
     const [x, y] = slotXY(l, i), w = l.seat * .88;
@@ -469,7 +477,7 @@ function menu() {
   card(`<h2>Yarn Cats</h2><div id="modes">${Object.keys(E.MODES).map(m => `<button class="sec" data-m="${m}" aria-pressed="${!daily && save.mode === m}">${E.MODES[m].label}<small>Level ${save.at[m]}</small></button>`).join('')}</div>
   <button class="pri" id="day">Daily puzzle${save.daily === today() ? ', done' : ''}</button>
   <div class="row"><button class="sec" id="snd">Sound ${save.sound ? 'on' : 'off'}</button><button class="sec" id="mew">Meows ${save.meow ? 'on' : 'off'}</button><button class="sec" id="mrk">Letters ${save.marks ? 'on' : 'off'}</button><button class="sec" id="mot">Animations ${calm ? 'off' : 'on'}</button>${inSeason() ? `<button class="sec" id="xms" style="grid-column:1/-1">Snow and Santa hats ${save.snow ? 'on' : 'off'}</button>` : ''}</div>
-  <p>Boxed cats show their color once they have a clear path. Napping cats wake after the number shown. Teal rugs turn one step every move.</p><p class="by">Meows from freesound.org, trimmed: telesik and dobroide (<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>), peridactyloptrix (CC0).</p><button class="sec" id="shut">Keep playing</button>`,
+  <p>Boxed cats show their color once they have a clear path. Napping cats wake after the number shown. Teal rugs turn one step every move. In Very hard, some yarn balls are tied together. A tied ball stays put until both ends reach the front, and the number shows how many balls are still in the way.</p><p class="by">Meows from freesound.org, trimmed: telesik and dobroide (<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>), peridactyloptrix (CC0).</p><button class="sec" id="shut">Keep playing</button>`,
   { day: () => load(true), snd: () => { save.sound = !save.sound; keep(); menu(); }, mew: () => { save.meow = !save.meow; keep(); menu(); if (save.meow) meow(0); }, mot: () => { save.motion = calm; setCalm(); keep(); menu(); }, mrk: () => { save.marks = !save.marks; keep(); menu(); }, shut: () => { $('veil').hidden = true; if (ended === Infinity) ended = 1; } });
   if ($('xms')) $('xms').onclick = () => { save.snow = !save.snow; keep(); menu(); };
   $('modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; save.mode = b.dataset.m; keep(); load(false); };

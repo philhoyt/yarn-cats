@@ -5,7 +5,7 @@
     cozy:   { label: 'Cozy',      w: 6, h: 4, colors: 5,  tight: 3, crowd: .5, loops: 0, sleep: 0, boxes: 0, walls: 0, goal: [.55, .9] },
     tricky: { label: 'Tricky',    w: 7, h: 5, colors: 7,  tight: 4, crowd: .85, loops: 1, sleep: 2, boxes: 0, walls: 2, goal: [.2, .45] },
     hard:   { label: 'Hard',      w: 7, h: 6, colors: 8,  tight: 5, crowd: .95, loops: 1, sleep: 4, boxes: 3, walls: 3, goal: [.04, .15] },
-    very:   { label: 'Very hard', w: 7, h: 7, colors: 10, tight: 6, crowd: 1.1, loops: 2, sleep: 5, boxes: 5, walls: 5, goal: [0, .02] }
+    very:   { label: 'Very hard', w: 7, h: 7, colors: 10, tight: 6, crowd: 1.1, loops: 2, sleep: 5, boxes: 5, walls: 5, goal: [0, .02], knots: 6, keen: .04, v: 2 }
   };
   function rng(seed) {
     let a = 2166136261;
@@ -41,6 +41,9 @@
   const asleep = (L, s, id) => L.cats[id].wake > s.m;
   const playable = (L, s) => open(L, s).filter(i => !asleep(L, s, s.g[i]));
 
+  // A knotted yarn ball stays put until the ball it is tied to has also reached the front of its column.
+  const locked = (L, s, c) => { const k = L.tie && L.tie[c][s.p[c]]; return !!k && s.p[k[0]] < k[1]; };
+
   // Mutates s. ev (optional) collects what happened, for the animation.
   function play(L, s, cell, ev) {
     const id = s.g[cell], slot = s.t.indexOf(null);
@@ -55,7 +58,7 @@
       again = false;
       for (let c = 0; c < COLS; c++) {
         const ball = L.cols[c][s.p[c]];
-        if (ball === undefined) continue;
+        if (ball === undefined || locked(L, s, c)) continue;
         let best = -1;
         s.t.forEach((x, i) => { if (x && L.cats[x.id].c === ball && (best < 0 || x.n > s.t[best].n)) best = i; });
         if (best < 0) continue;
@@ -103,13 +106,33 @@
       const s = start(L);
       let st = status(L, s);
       while (st === 'play') {
-        const front = L.cols.map((c, i) => c[s.p[i]]);
+        const front = L.cols.map((c, i) => locked(L, s, i) ? -1 : c[s.p[i]]);
         let best = -1, bv = -1;
         for (const i of playable(L, s)) {
           const c = L.cats[s.g[i]].c, v = front.filter(f => f === c).length + r() * .9;
           if (v > bv) { bv = v; best = i; }
         }
         play(L, s, best); st = status(L, s);
+      }
+      if (st === 'win') wins++;
+    }
+    return wins / n;
+  }
+
+  // How often a careful player wins: looks one move ahead and keeps cushions free, but sometimes misjudges.
+  function careful(L, r, n) {
+    let wins = 0;
+    for (let k = 0; k < n; k++) {
+      let s = start(L), st = 'play';
+      while (st === 'play') {
+        let best = null, bv = Infinity, bst = '';
+        for (const i of playable(L, s)) {
+          const q = play(L, clone(s), i), qs = status(L, q); let v = r() * 1.5;
+          if (qs === 'win') v -= 100; else if (qs !== 'play') v += 100;
+          for (const x of q.t) if (x) v += 2 + NEED - x.n;
+          if (v < bv) { bv = v; best = q; bst = qs; }
+        }
+        s = best; st = bst;
       }
       if (st === 'win') wins++;
     }
@@ -135,22 +158,32 @@
 
     // Pick a legal order first, then lay the yarn so that this order wins.
     const L = { w, h, grid, cats, loops, cols: [[], [], [], []] }, s = start(L), order = [];
+    if (M.knots) { L.tie = [[], [], [], []]; L.knots = []; }
     while (order.length < cats.length) {
       const o = playable(L, s); if (!o.length) return null;
       const i = o[int(o.length)]; order.push(s.g[i]);
       play(L, s, i); s.t.fill(null);
     }
-    const seat = []; let k = 0, last = -1;
+    // A knot starts on one ball and ends a few balls later in another column. Until then that cat has to wait on its cushion.
+    const seat = [], total = cats.length * NEED, due = Array.from({ length: M.knots || 0 }, (_, q) => Math.floor(total * (q + .5 + r() * .6) / (M.knots + .7)));
+    let k = 0, last = -1, laid = 0, hold = null;
     while (k < order.length || seat.length) {
-      if (k < order.length && seat.length < M.tight && (!seat.length || r() < M.crowd)) { seat.push({ id: order[k++], n: 0 }); continue; }
+      const hungry = hold ? seat.filter(v => v.n < NEED) : seat;
+      if (k < order.length && seat.length < M.tight && (!hungry.length || r() < M.crowd)) { seat.push({ id: order[k++], n: 0 }); continue; }
+      if (!hungry.length) return null;
       // Feeding the seated cats evenly keeps more cushions busy, which is what makes a level hard.
-      const low = Math.min(...seat.map(v => v.n)), even = seat.filter(v => v.n === low);
-      const x = r() < M.crowd - .2 ? even[int(even.length)] : seat[int(seat.length)], c = cats[x.id].c;
-      const lens = L.cols.map((q, i) => q.length + r() * 3 + (i === last ? 1 : 0));
+      const low = Math.min(...hungry.map(v => v.n)), even = hungry.filter(v => v.n === low);
+      const x = r() < M.crowd - .2 ? even[int(even.length)] : hungry[int(hungry.length)], c = cats[x.id].c;
+      const lens = L.cols.map((q, i) => hold && hold.col === i ? Infinity : q.length + r() * 3 + (i === last ? 1 : 0));
       last = lens.indexOf(Math.min(...lens));
-      L.cols[last].push(c);
-      if (++x.n === NEED) seat.splice(seat.indexOf(x), 1);
+      const at = L.cols[last].length; L.cols[last].push(c); x.n++; laid++;
+      if (hold && --hold.wait <= 0) {
+        L.tie[hold.col][hold.at] = [last, at]; L.tie[last][at] = [hold.col, hold.at]; L.knots.push([hold.col, hold.at, last, at]);
+        const h = hold.cat; hold = null; if (h.n === NEED && h !== x) seat.splice(seat.indexOf(h), 1);
+      } else if (!hold && due.length && laid >= due[0] && order.length - k > 2 && at > 0) { due.shift(); hold = { col: last, at, cat: x, wait: 3 + int(5) }; }
+      if (x.n === NEED && !(hold && hold.cat === x)) seat.splice(seat.indexOf(x), 1);
     }
+    if (hold) return null;
     const chk = start(L);
     for (const id of order) { if (status(L, chk) !== 'play') return null; play(L, chk, chk.g.indexOf(id)); }
     if (status(L, chk) !== 'win') return null;
@@ -163,30 +196,42 @@
     return status(L, s) === 'win';
   };
   // Start from the hardest of a few levels, then swap yarn balls until casual play wins as rarely as the mode wants.
+  const KEEN_CHECKS = 40;
   function make(mode, seed) {
     const M = MODES[mode], r = rng(mode + '/' + seed), int = n => Math.floor(r() * n);
     const miss = e => e < M.goal[0] ? M.goal[0] - e : e > M.goal[1] ? e - M.goal[1] : 0;
     let best = null;
-    for (let n = 0, t = 0; n < 6 && t < 400; t++) {
-      const L = attempt(M, r); if (!L) continue;
-      n++; L.ease = casual(L, r, 40);
-      if (!best || miss(L.ease) < miss(best.ease)) best = L;
-    }
-    for (let k = 0; k < 260 && miss(best.ease); k++) {
+    const score = L => { L.ease = casual(L, r, 40); return L.score = miss(L.ease); };
+    const shuffled = () => {
       const cols = best.cols.map(c => c.slice());
       for (let q = 1 + int(4); q--;) {
         const a = cols[int(COLS)], b = cols[int(COLS)], i = int(a.length), j = Math.min(b.length - 1, Math.max(0, i + int(13) - 6));
         [a[i], b[j]] = [b[j], a[i]];
       }
       const L = { ...best, cols };
-      if (!wins(L)) continue;
-      L.ease = casual(L, r, 40);
-      if (miss(L.ease) <= miss(best.ease)) best = L;
+      return wins(L) ? L : null;
+    };
+    for (let n = 0, t = 0; n < 6 && t < 400; t++) {
+      const L = attempt(M, r); if (!L) continue;
+      n++; if (score(L) < (best ? best.score : Infinity)) best = L;
     }
-    best.mode = mode; best.seed = seed;
+    for (let k = 0; k < 260 && best.score; k++) {
+      const L = shuffled();
+      if (L && score(L) <= best.score) best = L;
+    }
+    // Then keep swapping until a careful player rarely wins either. This costs more to measure, so it gets a budget.
+    if (M.keen !== undefined) {
+      best.sharp = careful(best, r, 16);
+      for (let k = 0, checks = 0; k < 400 && checks < KEEN_CHECKS && best.sharp > M.keen; k++) {
+        const L = shuffled(); if (!L || score(L) > best.score) continue;
+        checks++; L.sharp = careful(L, r, 16);
+        if (L.sharp <= best.sharp) best = L;
+      }
+    }
+    best.mode = mode; best.seed = seed; best.v = M.v || 1;
     return best;
   }
-  const api = { COLS, NEED, EMPTY, WALL, MODES, start, clone, open, playable, asleep, play, status, solve, make, casual, rng };
+  const api = { COLS, NEED, EMPTY, WALL, MODES, start, clone, open, playable, asleep, locked, play, status, solve, make, casual, careful, rng };
   if (typeof module !== 'undefined') module.exports = api; else root.Engine = api;
 })(this);
 // When loaded as a worker, make levels and find hints off the main thread.
